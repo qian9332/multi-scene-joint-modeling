@@ -1,0 +1,279 @@
+# 多场景联合建模配置文件
+# Multi-Scene Joint Modeling Configuration
+
+# 模型配置
+model:
+  # 模型类型: shared_bottom, mmoe, ple, meta_ple
+  type: "ple"
+  
+  # 输入特征维度
+  input_dim: 1024
+  
+  # Embedding配置
+  embedding:
+    user_id_dim: 64
+    item_id_dim: 64
+    category_dim: 32
+    brand_dim: 32
+    scene_id_dim: 16
+    hash_bucket_size: 134217728  # 2^27
+  
+  # 专家网络配置
+  experts:
+    num_shared_experts: 4
+    num_task_experts: 2  # 每个任务的私有专家数
+    expert_dim: 256
+    expert_layers: 2
+    activation: "relu"
+    dropout: 0.1
+  
+  # 门控网络配置
+  gate:
+    gate_dim: 128
+    gate_layers: 2
+    temperature: 1.0
+    kl_regularization: 0.01
+  
+  # 任务塔配置
+  towers:
+    tower_dim: 256
+    tower_layers: 3
+    output_dims:
+      ctr: 1      # 点击率
+      cvr: 1      # 转化率
+      gmv: 1      # GMV预测
+      duration: 1 # 停留时长
+  
+  # 场景配置
+  scenes:
+    - name: "search"
+      weight: 0.35
+      tasks: ["ctr", "cvr", "gmv"]
+    - name: "ad"
+      weight: 0.30
+      tasks: ["ctr", "cvr"]
+    - name: "recommend"
+      weight: 0.35
+      tasks: ["ctr", "cvr", "duration"]
+
+# 训练配置
+training:
+  # 基础配置
+  batch_size: 8192
+  num_epochs: 10
+  learning_rate: 0.001
+  
+  # 优化器
+  optimizer:
+    type: "adamw"
+    weight_decay: 0.01
+    betas: [0.9, 0.999]
+  
+  # 学习率调度
+  scheduler:
+    type: "cosine_annealing_warm_restarts"
+    warmup_steps: 2000
+    T_0: 10000
+    T_mult: 2
+  
+  # 梯度相关
+  gradient:
+    max_norm: 5.0
+    accumulation_steps: 4
+  
+  # 损失函数权重
+  loss_weights:
+    ctr: 1.0
+    cvr: 0.5
+    gmv: 0.3
+    duration: 0.2
+    contrastive: 0.5
+    scene_prior: 0.1
+  
+  # 梯度投影配置
+  gradient_projection:
+    enabled: true
+    conflict_threshold: 0.2
+    momentum_base: 0.9
+    momentum_gamma: 10
+  
+  # 对比学习配置
+  contrastive_learning:
+    enabled: true
+    temperature: 0.07
+    queue_size: 65536
+    momentum: 0.995
+  
+  # 早停配置
+  early_stopping:
+    patience: 5
+    min_delta: 0.0001
+  
+  # 混合精度训练
+  mixed_precision: true
+  
+  # 分布式训练
+  distributed:
+    enabled: false
+    backend: "nccl"
+    world_size: 8
+
+# 数据配置
+data:
+  # 数据路径
+  train_path: "data/train"
+  val_path: "data/val"
+  test_path: "data/test"
+  
+  # 特征配置
+  features:
+    # 用户特征
+    user_features:
+      - name: "user_id"
+        type: "sparse"
+        dim: 64
+      - name: "user_age"
+        type: "dense"
+      - name: "user_gender"
+        type: "sparse"
+        dim: 8
+      - name: "user_consumption_level"
+        type: "dense"
+      - name: "user_history_sequence"
+        type: "sequence"
+        max_len: 50
+        dim: 64
+    
+    # 商品特征
+    item_features:
+      - name: "item_id"
+        type: "sparse"
+        dim: 64
+      - name: "category_id"
+        type: "sparse"
+        dim: 32
+      - name: "brand_id"
+        type: "sparse"
+        dim: 32
+      - name: "price"
+        type: "dense"
+      - name: "sales_count"
+        type: "dense"
+    
+    # 上下文特征
+    context_features:
+      - name: "scene_id"
+        type: "sparse"
+        dim: 16
+      - name: "position"
+        type: "dense"
+      - name: "hour"
+        type: "sparse"
+        dim: 24
+      - name: "day_of_week"
+        type: "sparse"
+        dim: 7
+  
+  # 采样配置
+  sampling:
+    negative_ratio: 4
+    hard_negative_ratio: 0.2
+    scene_balance: true
+    min_scene_ratio: 0.15
+    max_scene_ratio: 0.50
+
+# 推理配置
+inference:
+  # 延迟预算 (ms)
+  latency_budget:
+    search: 50
+    ad: 80
+    recommend: 100
+  
+  # 动态路由配置
+  dynamic_routing:
+    enabled: true
+    confidence_threshold_high: 0.85
+    confidence_threshold_low: 0.6
+    exploration_ratio: 0.03
+  
+  # 模型选择
+  model_tiers:
+    large:
+      experts: 8
+      tower_dim: 512
+    medium:
+      experts: 4
+      tower_dim: 256
+    small:
+      experts: 2
+      tower_dim: 128
+  
+  # 量化配置
+  quantization:
+    enabled: true
+    precision: "int8"
+    calibration_samples: 10000
+  
+  # 缓存配置
+  cache:
+    enabled: true
+    ttl: 300
+    max_size: 1000000
+
+# 评估配置
+evaluation:
+  # 评估指标
+  metrics:
+    - "auc"
+    - "logloss"
+    - "gauc"
+    - "ndcg@10"
+    - "ece"  # Expected Calibration Error
+  
+  # A/B实验配置
+  ab_testing:
+    enabled: true
+    experiment_layers:
+      - name: "search"
+        traffic_allocation: 0.1
+      - name: "ad"
+        traffic_allocation: 0.1
+      - name: "recommend"
+        traffic_allocation: 0.1
+    
+    # 熔断配置
+    circuit_breaker:
+      ctr_drop_threshold: 0.02
+      gmv_drop_threshold: 0.03
+      observation_window: 6  # hours
+  
+  # 因果推断配置
+  causal_inference:
+    enabled: true
+    method: "double_machine_learning"
+    confounders:
+      - "user_history_preference"
+      - "realtime_context"
+    
+  # 负迁移检测
+  negative_transfer:
+    enabled: true
+    detection_method: "did"  # Difference-in-Differences
+    significance_level: 0.05
+
+# 日志配置
+logging:
+  level: "INFO"
+  log_dir: "logs"
+  tensorboard: true
+  wandb:
+    enabled: false
+    project: "multi-scene-modeling"
+    
+# 检查点配置
+checkpoint:
+  save_dir: "checkpoints"
+  save_best_only: true
+  save_frequency: 1000
+  max_to_keep: 5
